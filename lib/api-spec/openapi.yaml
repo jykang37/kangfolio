@@ -3,13 +3,15 @@ info:
   # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Portfolio Optimization Agent API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: portfolio
+    description: Portfolio optimization operations
 paths:
   /healthz:
     get:
@@ -24,6 +26,64 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /portfolio/analyze:
+    post:
+      operationId: analyzeJobPosting
+      tags: [portfolio]
+      summary: Analyze job posting with knowledge base (SSE streaming)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyzeRequest"
+      responses:
+        "200":
+          description: SSE stream of analysis chunks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamResponse"
+
+  /portfolio/chat:
+    post:
+      operationId: chatWithAgent
+      tags: [portfolio]
+      summary: Chat with portfolio AI agent (SSE streaming)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: SSE stream of chat response chunks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamResponse"
+
+  /portfolio/manuscript:
+    post:
+      operationId: generateManuscript
+      tags: [portfolio]
+      summary: Generate portfolio manuscript (SSE streaming)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManuscriptRequest"
+      responses:
+        "200":
+          description: SSE stream of manuscript chunks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamResponse"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +94,114 @@ components:
       required:
         - status
 
+    KnowledgeBaseColumn:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        visible:
+          type: boolean
+      required:
+        - id
+        - name
+        - visible
+
+    KnowledgeBaseEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        data:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+        - id
+        - data
+
+    KnowledgeBase:
+      type: object
+      properties:
+        columns:
+          type: array
+          items:
+            $ref: "#/components/schemas/KnowledgeBaseColumn"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/KnowledgeBaseEntry"
+      required:
+        - columns
+        - entries
+
+    ChatMessage:
+      type: object
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+      required:
+        - role
+        - content
+
+    AnalyzeRequest:
+      type: object
+      properties:
+        jobPosting:
+          type: string
+        knowledgeBase:
+          $ref: "#/components/schemas/KnowledgeBase"
+      required:
+        - jobPosting
+        - knowledgeBase
+
+    ChatRequest:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+        knowledgeBase:
+          $ref: "#/components/schemas/KnowledgeBase"
+        jobPosting:
+          type: ["string", "null"]
+        analysisContext:
+          type: ["string", "null"]
+      required:
+        - messages
+        - knowledgeBase
+
+    ManuscriptRequest:
+      type: object
+      properties:
+        jobPosting:
+          type: string
+        knowledgeBase:
+          $ref: "#/components/schemas/KnowledgeBase"
+        analysisContext:
+          type: ["string", "null"]
+        selectedCareers:
+          type: array
+          items:
+            type: string
+      required:
+        - jobPosting
+        - knowledgeBase
+        - selectedCareers
+
+    StreamResponse:
+      type: object
+      properties:
+        done:
+          type: boolean
+        content:
+          type: ["string", "null"]
+        error:
+          type: ["string", "null"]
+      required:
+        - done

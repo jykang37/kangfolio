@@ -15,6 +15,30 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 - **Validation**: Zod (`zod/v4`), `drizzle-zod`
 - **API codegen**: Orval (from OpenAPI spec)
 - **Build**: esbuild (CJS bundle)
+- **AI**: Anthropic Claude (claude-sonnet-4-5) via SSE streaming
+
+## Artifacts
+
+### portfolio-agent (React + Vite, preview: /)
+Korean-language Portfolio Optimization Agent web app.
+- **Pages**: Single-page app with sidebar step navigation
+- **Steps 1-3**: Knowledge base setup (column config, data entry, save)
+- **Steps 4-10**: Portfolio generation flow (job posting input, AI analysis, chat, manuscript)
+- **AI Features**: SSE streaming for analysis, chat, and manuscript generation
+- **State**: Zustand store (`src/hooks/use-portfolio.ts`)
+- **Key components**:
+  - `src/components/knowledge-base/` — 3-step knowledge base setup
+  - `src/components/chat/chat-interface.tsx` — AI chat + analysis + manuscript
+  - `src/components/layout/sidebar.tsx` — Step progress sidebar
+
+### api-server (Express 5, preview: /api)
+Backend API server with Claude AI integration.
+- **Routes**: `artifacts/api-server/src/routes/portfolio.ts`
+  - `POST /api/portfolio/analyze` — Analyzes job posting via Claude (SSE stream)
+  - `POST /api/portfolio/chat` — Chat with AI agent (SSE stream)
+  - `POST /api/portfolio/manuscript` — Generate portfolio manuscript (SSE stream)
+- **AI Model**: claude-sonnet-4-5 via @anthropic-ai/sdk
+- **Secret**: `ANTHROPIC_API_KEY` (required)
 
 ## Key Commands
 
