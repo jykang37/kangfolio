@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "buildCommand": "pnpm install --no-frozen-lockfile && BASE_PATH=/ PORT=3000 pnpm --filter @workspace/portfolio-agent run build",
-  "outputDirectory": "artifacts/portfolio-agent/dist/public",
+  "buildCommand": "pnpm install --no-frozen-lockfile && BASE_PATH=/ PORT=3000 pnpm --filter @workspace/portfolio-agent run build && cp -r artifacts/portfolio-agent/dist/public dist",
+  "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
       "maxDuration": 60,
