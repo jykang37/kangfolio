@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "포트폴리오 최적화 에이전트"
+version = "1.0.0"
+id = "artifacts/portfolio-agent"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 25690
+
+[services.development]
+run = "pnpm --filter @workspace/portfolio-agent run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/portfolio-agent", "run", "build" ]
+publicDir = "artifacts/portfolio-agent/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "25690"
+BASE_PATH = "/"
