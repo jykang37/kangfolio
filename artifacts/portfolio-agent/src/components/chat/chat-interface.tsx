@@ -2,22 +2,21 @@ import { useState, useRef, useEffect } from "react";
 import { usePortfolio } from "@/hooks/use-portfolio";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { Send, Bot, User, Sparkles, Download, Copy, FileText, ArrowRight, RefreshCw } from "lucide-react";
+import { Send, Bot, User, Sparkles, FileText, RefreshCw } from "lucide-react";
 import { ChatMessage } from "@workspace/api-client-react/src/generated/api.schemas";
 import { useToast } from "@/hooks/use-toast";
 
 export function ChatInterface() {
-  const { 
-    currentStep, setCurrentStep, 
+  const {
+    currentStep, setCurrentStep,
     messages, addMessage, setMessages,
     jobPosting, setJobPosting,
     analysisContent, setAnalysisContent,
     manuscriptContent, setManuscriptContent,
-    columns, entries
+    columns, entries,
+    saveCurrentSession,
   } = usePortfolio();
-  
+
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -37,11 +36,10 @@ export function ChatInterface() {
 
   const handleSend = async () => {
     if (!input.trim() || isStreaming) return;
-    
+
     const userText = input.trim();
     setInput("");
-    
-    // 5-6단계: 공고 입력
+
     if (currentStep === "chat-5-posting") {
       addMessage({ role: "user", content: userText });
       setJobPosting(userText);
@@ -50,7 +48,6 @@ export function ChatInterface() {
       return;
     }
 
-    // 9-1단계 또는 10단계: 일반 채팅
     if (currentStep === "chat-9-1-qna" || currentStep === "chat-10-done") {
       const newMessage: ChatMessage = { role: "user", content: userText };
       addMessage(newMessage);
@@ -62,45 +59,40 @@ export function ChatInterface() {
   const startAnalysis = async (posting: string) => {
     setIsStreaming(true);
     setAnalysisContent("");
-    
+
     try {
-      const response = await fetch('/api/portfolio/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          jobPosting: posting, 
-          knowledgeBase: { columns, entries } 
-        })
+      const response = await fetch("/api/portfolio/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobPosting: posting,
+          knowledgeBase: { columns, entries },
+        }),
       });
 
       if (!response.body) throw new Error("No response body");
-      
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        
         const text = decoder.decode(value);
-        const lines = text.split('\n');
-        
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
+        for (const line of text.split("\n")) {
+          if (line.startsWith("data: ")) {
             try {
               const data = JSON.parse(line.slice(6));
               if (data.done) break;
-              if (data.content) {
-                setAnalysisContent(prev => prev + data.content);
-              }
-            } catch (e) {
-              console.error("Parse error", e);
-            }
+              if (data.content) setAnalysisContent((prev) => prev + data.content);
+            } catch (_) {}
           }
         }
       }
-      
+
       setCurrentStep("chat-8-branch");
+      // Auto-save after analysis completes
+      setTimeout(() => saveCurrentSession(), 100);
     } catch (error) {
       console.error(error);
       toast({ title: "분석 실패", description: "분석 중 오류가 발생했습니다.", variant: "destructive" });
@@ -112,53 +104,50 @@ export function ChatInterface() {
 
   const startChat = async (history: ChatMessage[]) => {
     setIsStreaming(true);
-    const assistantMessageIndex = history.length;
+    const assistantIndex = history.length;
     addMessage({ role: "assistant", content: "" });
-    
+
     try {
-      const response = await fetch('/api/portfolio/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
+      const response = await fetch("/api/portfolio/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           messages: history,
           jobPosting,
           analysisContext: analysisContent,
-          knowledgeBase: { columns, entries } 
-        })
+          knowledgeBase: { columns, entries },
+        }),
       });
 
       if (!response.body) throw new Error("No response body");
-      
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let streamedContent = "";
-      
+      let streamed = "";
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        
         const text = decoder.decode(value);
-        const lines = text.split('\n');
-        
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
+        for (const line of text.split("\n")) {
+          if (line.startsWith("data: ")) {
             try {
               const data = JSON.parse(line.slice(6));
               if (data.done) break;
               if (data.content) {
-                streamedContent += data.content;
+                streamed += data.content;
                 setMessages((prev) => {
-                  const newMessages = [...prev];
-                  newMessages[assistantMessageIndex] = { role: "assistant", content: streamedContent };
-                  return newMessages;
+                  const next = [...prev];
+                  next[assistantIndex] = { role: "assistant", content: streamed };
+                  return next;
                 });
               }
-            } catch (e) {
-              // ignore
-            }
+            } catch (_) {}
           }
         }
       }
+
+      setTimeout(() => saveCurrentSession(), 100);
     } catch (error) {
       console.error(error);
       toast({ title: "요청 실패", description: "채팅 중 오류가 발생했습니다.", variant: "destructive" });
@@ -171,47 +160,41 @@ export function ChatInterface() {
     setCurrentStep("chat-9-2-manuscript");
     setIsStreaming(true);
     setManuscriptContent("");
-    
+
     try {
-      const response = await fetch('/api/portfolio/manuscript', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          jobPosting: jobPosting || "", 
+      const response = await fetch("/api/portfolio/manuscript", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobPosting: jobPosting || "",
           knowledgeBase: { columns, entries },
           analysisContext: analysisContent,
-          selectedCareers: entries.map(e => e.id)
-        })
+          selectedCareers: entries.map((e) => e.id),
+        }),
       });
 
       if (!response.body) throw new Error("No response body");
-      
+
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        
         const text = decoder.decode(value);
-        const lines = text.split('\n');
-        
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
+        for (const line of text.split("\n")) {
+          if (line.startsWith("data: ")) {
             try {
               const data = JSON.parse(line.slice(6));
               if (data.done) break;
-              if (data.content) {
-                setManuscriptContent(prev => prev + data.content);
-              }
-            } catch (e) {
-              // ignore
-            }
+              if (data.content) setManuscriptContent((prev) => prev + data.content);
+            } catch (_) {}
           }
         }
       }
-      
+
       setCurrentStep("chat-10-done");
+      setTimeout(() => saveCurrentSession(), 100);
     } catch (error) {
       console.error(error);
       toast({ title: "작성 실패", description: "원고 작성 중 오류가 발생했습니다.", variant: "destructive" });
@@ -227,18 +210,18 @@ export function ChatInterface() {
   };
 
   const handleSaveToWord = () => {
-    const blob = new Blob([manuscriptContent], { type: 'application/msword' });
+    const blob = new Blob([manuscriptContent], { type: "application/msword" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); 
-    a.href = url; 
-    a.download = 'portfolio.doc';
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "portfolio.doc";
     a.click();
     URL.revokeObjectURL(url);
     toast({ title: "다운로드 시작", description: "워드 파일 다운로드가 시작되었습니다." });
   };
 
   const handleSaveToSheets = () => {
-    navigator.clipboard.writeText(manuscriptContent.replace(/\n/g, '\t\n'));
+    navigator.clipboard.writeText(manuscriptContent.replace(/\n/g, "\t\n"));
     toast({ title: "스프레드시트용 복사", description: "구글 시트에 붙여넣기(Ctrl+V) 하세요." });
   };
 
@@ -249,10 +232,7 @@ export function ChatInterface() {
         <h2 className="font-semibold">AI 커리어 컨설턴트</h2>
       </div>
 
-      <div 
-        ref={scrollRef}
-        className="flex-1 overflow-y-auto p-4 space-y-6"
-      >
+      <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-6">
         {messages.map((msg, i) => (
           <div key={i} className={`flex gap-4 ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
             {msg.role === "assistant" && (
@@ -261,8 +241,8 @@ export function ChatInterface() {
               </div>
             )}
             <div className={`p-4 rounded-2xl max-w-[80%] ${
-              msg.role === "user" 
-                ? "bg-primary text-primary-foreground rounded-tr-sm" 
+              msg.role === "user"
+                ? "bg-primary text-primary-foreground rounded-tr-sm"
                 : "bg-muted rounded-tl-sm prose prose-sm dark:prose-invert max-w-none"
             }`}>
               {msg.content}
@@ -298,16 +278,16 @@ export function ChatInterface() {
 
         {currentStep === "chat-8-branch" && (
           <div className="flex justify-center gap-4 py-4 animate-in fade-in slide-in-from-bottom-4">
-            <Button 
-              variant="outline" 
-              size="lg" 
+            <Button
+              variant="outline"
+              size="lg"
               className="gap-2"
               onClick={() => setCurrentStep("chat-9-1-qna")}
             >
               <Bot className="w-4 h-4" /> AI에게 추가 질문하기
             </Button>
-            <Button 
-              size="lg" 
+            <Button
+              size="lg"
               className="gap-2 shadow-md hover-elevate"
               onClick={startManuscript}
             >
@@ -334,8 +314,8 @@ export function ChatInterface() {
                   )}
                 </div>
               </div>
-              
-              {!isStreaming && (
+
+              {!isStreaming && manuscriptContent && (
                 <div className="flex flex-wrap gap-3 py-2 animate-in fade-in">
                   <Button variant="secondary" onClick={handleCopyToClipboard}>
                     📋 복사하기
@@ -356,22 +336,22 @@ export function ChatInterface() {
       {["chat-5-posting", "chat-9-1-qna", "chat-10-done"].includes(currentStep) && (
         <div className="p-4 bg-background border-t">
           <div className="flex gap-2 max-w-4xl mx-auto relative">
-            <Textarea 
+            <Textarea
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={currentStep === "chat-5-posting" ? "채용 공고를 입력하세요..." : "질문을 입력하세요..."}
               className="min-h-[60px] resize-none pr-14 border-input focus-visible:ring-primary shadow-sm"
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   handleSend();
                 }
               }}
               disabled={isStreaming}
             />
-            <Button 
-              size="icon" 
-              className="absolute right-2 bottom-2 h-10 w-10 rounded-full shadow-sm" 
+            <Button
+              size="icon"
+              className="absolute right-2 bottom-2 h-10 w-10 rounded-full shadow-sm"
               onClick={handleSend}
               disabled={!input.trim() || isStreaming}
             >

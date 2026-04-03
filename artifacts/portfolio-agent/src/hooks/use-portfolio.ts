@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { KnowledgeBase, KnowledgeBaseColumn, KnowledgeBaseEntry, ChatMessage } from "@workspace/api-client-react/src/generated/api.schemas";
+import { persist } from "zustand/middleware";
+import { KnowledgeBaseColumn, KnowledgeBaseEntry, ChatMessage } from "@workspace/api-client-react/src/generated/api.schemas";
 
 export type AppStep =
   | "kb-1-columns"
@@ -13,6 +14,17 @@ export type AppStep =
   | "chat-9-2-manuscript"
   | "chat-10-done";
 
+export interface Session {
+  id: string;
+  title: string;
+  createdAt: number;
+  jobPosting: string;
+  analysisContent: string;
+  manuscriptContent: string;
+  messages: ChatMessage[];
+  currentStep: AppStep;
+}
+
 interface PortfolioState {
   currentStep: AppStep;
   setCurrentStep: (step: AppStep) => void;
@@ -25,17 +37,26 @@ interface PortfolioState {
 
   // Chat State
   messages: ChatMessage[];
-  setMessages: (messages: ChatMessage[]) => void;
+  setMessages: (messages: ChatMessage[] | ((prev: ChatMessage[]) => ChatMessage[])) => void;
   addMessage: (message: ChatMessage) => void;
 
   jobPosting: string | null;
   setJobPosting: (posting: string | null) => void;
 
   analysisContent: string;
-  setAnalysisContent: (content: string) => void;
+  setAnalysisContent: (content: string | ((prev: string) => string)) => void;
 
   manuscriptContent: string;
-  setManuscriptContent: (content: string) => void;
+  setManuscriptContent: (content: string | ((prev: string) => string)) => void;
+
+  // Session History
+  sessions: Session[];
+  activeSessionId: string | null;
+
+  saveCurrentSession: () => void;
+  loadSession: (id: string) => void;
+  startNewSession: () => void;
+  deleteSession: (id: string) => void;
 
   resetSession: () => void;
 }
@@ -55,37 +76,131 @@ const DEFAULT_COLUMNS: KnowledgeBaseColumn[] = [
   { id: "c12", name: "비고", visible: true },
 ];
 
-export const usePortfolio = create<PortfolioState>((set) => ({
-  currentStep: "kb-1-columns",
-  setCurrentStep: (step) => set({ currentStep: step }),
+function makeSessionTitle(jobPosting: string): string {
+  const clean = jobPosting.replace(/\s+/g, " ").trim();
+  return clean.length > 40 ? clean.slice(0, 40) + "…" : clean || "공고 분석";
+}
 
-  columns: DEFAULT_COLUMNS,
-  setColumns: (columns) => set({ columns }),
+function makeSessionId(): string {
+  return `session-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
 
-  entries: [],
-  setEntries: (entries) => set({ entries }),
-
-  messages: [],
-  setMessages: (messages) => set({ messages }),
-  addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
-
-  jobPosting: null,
-  setJobPosting: (jobPosting) => set({ jobPosting }),
-
-  analysisContent: "",
-  setAnalysisContent: (analysisContent) => set({ analysisContent }),
-
-  manuscriptContent: "",
-  setManuscriptContent: (manuscriptContent) => set({ manuscriptContent }),
-
-  resetSession: () =>
-    set({
+export const usePortfolio = create<PortfolioState>()(
+  persist(
+    (set, get) => ({
       currentStep: "kb-1-columns",
+      setCurrentStep: (step) => set({ currentStep: step }),
+
       columns: DEFAULT_COLUMNS,
+      setColumns: (columns) => set({ columns }),
+
       entries: [],
+      setEntries: (entries) => set({ entries }),
+
       messages: [],
+      setMessages: (messages) =>
+        set((state) => ({
+          messages: typeof messages === "function" ? messages(state.messages) : messages,
+        })),
+      addMessage: (message) =>
+        set((state) => ({ messages: [...state.messages, message] })),
+
       jobPosting: null,
+      setJobPosting: (jobPosting) => set({ jobPosting }),
+
       analysisContent: "",
+      setAnalysisContent: (content) =>
+        set((state) => ({
+          analysisContent: typeof content === "function" ? content(state.analysisContent) : content,
+        })),
+
       manuscriptContent: "",
+      setManuscriptContent: (content) =>
+        set((state) => ({
+          manuscriptContent: typeof content === "function" ? content(state.manuscriptContent) : content,
+        })),
+
+      sessions: [],
+      activeSessionId: null,
+
+      saveCurrentSession: () => {
+        const state = get();
+        if (!state.jobPosting) return;
+
+        const existing = state.activeSessionId
+          ? state.sessions.find((s) => s.id === state.activeSessionId)
+          : null;
+
+        const session: Session = {
+          id: existing?.id ?? makeSessionId(),
+          title: makeSessionTitle(state.jobPosting),
+          createdAt: existing?.createdAt ?? Date.now(),
+          jobPosting: state.jobPosting,
+          analysisContent: state.analysisContent,
+          manuscriptContent: state.manuscriptContent,
+          messages: state.messages,
+          currentStep: state.currentStep,
+        };
+
+        const sessions = existing
+          ? state.sessions.map((s) => (s.id === session.id ? session : s))
+          : [session, ...state.sessions];
+
+        set({ sessions, activeSessionId: session.id });
+      },
+
+      loadSession: (id) => {
+        const state = get();
+        const session = state.sessions.find((s) => s.id === id);
+        if (!session) return;
+        set({
+          activeSessionId: id,
+          jobPosting: session.jobPosting,
+          analysisContent: session.analysisContent,
+          manuscriptContent: session.manuscriptContent,
+          messages: session.messages,
+          currentStep: session.currentStep,
+        });
+      },
+
+      startNewSession: () => {
+        get().saveCurrentSession();
+        set({
+          activeSessionId: null,
+          jobPosting: null,
+          analysisContent: "",
+          manuscriptContent: "",
+          messages: [],
+          currentStep: "chat-5-posting",
+        });
+      },
+
+      deleteSession: (id) => {
+        const state = get();
+        const sessions = state.sessions.filter((s) => s.id !== id);
+        const activeSessionId = state.activeSessionId === id ? null : state.activeSessionId;
+        set({ sessions, activeSessionId });
+      },
+
+      resetSession: () =>
+        set({
+          currentStep: "kb-1-columns",
+          columns: DEFAULT_COLUMNS,
+          entries: [],
+          messages: [],
+          jobPosting: null,
+          analysisContent: "",
+          manuscriptContent: "",
+          activeSessionId: null,
+        }),
     }),
-}));
+    {
+      name: "portfolio-agent-storage",
+      partialize: (state) => ({
+        columns: state.columns,
+        entries: state.entries,
+        sessions: state.sessions,
+      }),
+    }
+  )
+);
